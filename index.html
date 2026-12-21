@@ -62,7 +62,7 @@
   const fit = () => toy.resizeDrawingSurfaceToCanvas(Math.min(window.devicePixelRatio || 1, 2));
   const toy = new Rive({
     // the tag makes a fresh page fetch the matching toy, never a cached one
-    src: "squidge-xmas.riv?v=7",
+    src: "squidge-xmas.riv?v=8",
     canvas,
     // phones get the compact layout; it turns with the phone
     artboard: phone ? "Squidge Mobile" : "Squidge",
@@ -141,7 +141,8 @@
   };
   if (phone) ask(false);
 
-  // The worldwide tally. The toy counts this visit (mySqueaks, myRelief);
+  // The worldwide tally. The toy counts this visit (mySqueaks, myRelief) and
+  // its highest bounce (myBest, cm), which the counter keeps as the record;
   // every 12 seconds the page sends what is new to the counter, and every 20
   // it fetches everyone's totals. The toy shows those totals plus whatever of
   // this visit has not been counted yet, so your own squeaks show at once.
@@ -149,18 +150,21 @@
   const COUNTER = new URLSearchParams(location.search).get("counter") || "https://squidge-counter.squidge-counter.workers.dev";
   let server = null;               // everyone's totals, as last heard
   let counted = { s: 0, r: 0 };    // how much of this visit those include
+  let toldBest = 0;                // the highest bounce the counter has from us
   let sending = false;
-  const mine = () => ({ s: (prop("mySqueaks") || { value: 0 }).value, r: (prop("myRelief") || { value: 0 }).value });
+  const mine = () => ({ s: (prop("mySqueaks") || { value: 0 }).value, r: (prop("myRelief") || { value: 0 }).value, b: (prop("myBest") || { value: 0 }).value });
   const show = () => {
     if (!server) return;
     const m = mine();
     const ws = prop("worldSqueaks"), wr = prop("worldRelief"), on = prop("worldOn");
     if (ws) ws.value = server.squeaks + Math.max(m.s - counted.s, 0);
     if (wr) wr.value = server.relief + Math.max(m.r - counted.r, 0);
+    const wb = prop("worldBest");
+    if (wb) wb.value = server.best;
     if (on) on.value = 1;
   };
   const heard = (t) => {
-    if (t && Number.isFinite(t.squeaks) && Number.isFinite(t.relief)) server = { squeaks: t.squeaks, relief: t.relief };
+    if (t && Number.isFinite(t.squeaks) && Number.isFinite(t.relief)) server = { squeaks: t.squeaks, relief: t.relief, best: Number.isFinite(t.best) ? t.best : 0 };
   };
   const fetchTotals = async () => {
     if (document.hidden) return;
@@ -169,19 +173,21 @@
   const send = async (leaving) => {
     const m = mine();
     const ds = Math.min(m.s - counted.s, 150), dr = Math.min(m.r - counted.r, 800);
-    if (sending || (ds < 1 && dr < 1)) return;
-    const body = JSON.stringify({ squeaks: Math.floor(ds), relief: Math.round(dr * 10) / 10 });
-    const sent = { s: Math.floor(ds), r: Math.round(dr * 10) / 10 };
+    const nb = m.b > toldBest ? m.b : 0;
+    if (sending || (ds < 1 && dr < 1 && !nb)) return;
+    const body = JSON.stringify({ squeaks: Math.floor(Math.max(ds, 0)), relief: Math.round(Math.max(dr, 0) * 10) / 10, best: nb });
+    const sent = { s: Math.floor(Math.max(ds, 0)), r: Math.round(Math.max(dr, 0) * 10) / 10 };
     if (leaving) {
       // no answer to wait for on the way out
       try { fetch(COUNTER + "/add", { method: "POST", body, keepalive: true, headers: { "Content-Type": "text/plain" } }); } catch {}
       counted = { s: counted.s + sent.s, r: counted.r + sent.r };
+      toldBest = Math.max(toldBest, nb);
       return;
     }
     sending = true;
     try {
       const t = await (await fetch(COUNTER + "/add", { method: "POST", body, headers: { "Content-Type": "text/plain" } })).json();
-      if (t.taken) { counted = { s: counted.s + sent.s, r: counted.r + sent.r }; heard(t); }
+      if (t.taken) { counted = { s: counted.s + sent.s, r: counted.r + sent.r }; toldBest = Math.max(toldBest, nb); heard(t); }
     } catch {}
     sending = false;
   };
