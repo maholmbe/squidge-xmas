@@ -3,7 +3,7 @@
 A squeaky stress toy in a Santa hat. Squeeze it, pull it, push it, bounce it,
 twist it, and make the bells jingle. On a phone, tilt it and shake it.
 
-**Play: https://maholmbe.github.io/squidge-xmas/**
+**Play: https://squidge.jco.fi/**
 
 Keys 1 to 5 pick a tool, space makes it hop, M mutes and R stresses it out again.
 
