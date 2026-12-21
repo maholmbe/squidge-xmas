@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Squidge, Christmas edition</title>
+<meta name="description" content="A squeaky stress toy in a Santa hat. Squeeze it, pull it, push it, bounce it, twist it, and make the bells jingle.">
+<meta name="theme-color" content="#f6f6f3">
+<meta property="og:title" content="Squidge, Christmas edition">
+<meta property="og:description" content="A squeaky stress toy in a Santa hat. Squeeze it, pull it, push it, bounce it, twist it, and make the bells jingle.">
+<meta property="og:image" content="https://maholmbe.github.io/squidge-xmas/card.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M7 4c3-2 5 3 9 3s6-5 9-3c3 3 0 7 2 12 2 7-3 13-11 13S3 23 5 16C7 11 4 7 7 4z' fill='%23f25242'/%3E%3Ccircle cx='12' cy='16' r='2.2' fill='%232b1720'/%3E%3Ccircle cx='20' cy='16' r='2.2' fill='%232b1720'/%3E%3C/svg%3E">
+<style>
+  html, body { margin: 0; height: 100%; background: #f6f6f3; overflow: hidden; overscroll-behavior: none; }
+  /* on phones the toy keeps clear of the notch and the home bar */
+  canvas { position: fixed; top: env(safe-area-inset-top, 0px); right: env(safe-area-inset-right, 0px); bottom: env(safe-area-inset-bottom, 0px); left: env(safe-area-inset-left, 0px);
+           width: calc(100% - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)); height: calc(100% - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); display: block; outline: none; touch-action: none; -webkit-user-select: none; user-select: none; }
+  #note { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; font: 16px/1.5 system-ui, sans-serif; color: #5e5e66; pointer-events: none; }
+  #note[hidden] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="toy" tabindex="0" aria-label="Squidge, a soft toy in a Santa hat. Keys 1 to 5 pick squeeze, pull, push, bounce or twist; space makes it hop; M mutes."></canvas>
+<p id="note">Inflating…</p>
+<noscript>Squidge needs JavaScript to be squeezed.</noscript>
+<script src="rive/rive.js"></script>
+<script>
+(async () => {
+  const note = document.getElementById("note");
+  const canvas = document.getElementById("toy");
+
+  // The first visit installs the worker and reloads once, so the page gets
+  // the headers the sound needs. If that fails the toy still runs, silently.
+  if (!window.crossOriginIsolated && window.isSecureContext && "serviceWorker" in navigator) {
+    let tried = true;
+    try { tried = sessionStorage.getItem("isolated-xmas") === "1"; } catch {}
+    if (!tried) {
+      for (let go = 1; go <= 3; go++) {
+        try {
+          await navigator.serviceWorker.register("sw.js");
+          await navigator.serviceWorker.ready;
+          sessionStorage.setItem("isolated-xmas", "1");
+          location.reload();
+          return;
+        } catch (e) {
+          console.warn("Squidge has no sound yet, try " + go + " of 3:", e);
+          if (go < 3) await new Promise((r) => setTimeout(r, go * 700));
+        }
+      }
+    }
+  }
+
+  const { Rive, RuntimeLoader, Layout, Fit } = window.rive;
+  const phone = Math.min(window.innerWidth, window.innerHeight) < 600;
+  RuntimeLoader.setWasmUrl("rive/rive.wasm");
+  RuntimeLoader.setWasmFallbackUrl("rive/rive_fallback.wasm");
+  RuntimeLoader.setWasmThreadsUrl("rive/rive_threads.wasm");
+
+  // full sharpness is wasted on the densest phones, and costs them frames
+  const fit = () => toy.resizeDrawingSurfaceToCanvas(Math.min(window.devicePixelRatio || 1, 2));
+  const toy = new Rive({
+    // the tag makes a fresh page fetch the matching toy, never a cached one
+    src: "squidge-xmas.riv?v=5",
+    canvas,
+    // phones get the compact layout; it turns with the phone
+    artboard: phone ? "Squidge Mobile" : "Squidge",
+    stateMachine: "HUD",
+    autoplay: true,
+    autoBind: true,
+    enableGPUCanvas: true,
+    dispatchPointerExit: true,
+    layout: new Layout({ fit: Fit.Layout }),
+    onLoad: () => {
+      fit();
+      note.hidden = true;
+      canvas.focus({ preventScroll: true });
+      const cursor = toy.viewModelInstance && toy.viewModelInstance.string("cursor");
+      if (cursor) cursor.on(() => { canvas.style.cursor = cursor.value === "pointer" ? "pointer" : "default"; });
+    },
+    onLoadError: () => { note.textContent = "Squidge could not be inflated here. A recent Chrome, Edge, Firefox or Safari should do it."; },
+  });
+  window.addEventListener("resize", fit);
+  window.squidge = toy;
+
+  // Tilt and shake. The page reads the phone's sensors and hands the toy
+  // three numbers: tiltX (tipped right, -1..1), tiltY (top tipped away from
+  // you, -1..1, against how the phone has been held lately) and shake (the
+  // strength of each shake, which the toy clears when it has used it).
+  // Most phones allow it straight away; iPhones ask, and only after a tap.
+  let held = null, last = 0, motionOn = false;
+  const prop = (name) => toy.viewModelInstance && toy.viewModelInstance.number(name);
+  const turned = () => (screen.orientation ? screen.orientation.angle : window.orientation || 0);
+  const onTilt = (e) => {
+    if (e.beta == null || e.gamma == null) return;
+    // the phone's left-right and front-back, turned with the screen
+    const a = ((turned() % 360) + 360) % 360;
+    let x = e.gamma, y = e.beta;
+    if (a === 90) { x = e.beta; y = -e.gamma; }
+    else if (a === 180) { x = -e.gamma; y = -e.beta; }
+    else if (a === 270) { x = -e.beta; y = e.gamma; }
+    // "level" is however it has been held for the last few seconds
+    held = held == null ? y : held + (y - held) * 0.015;
+    const tx = prop("tiltX"), ty = prop("tiltY");
+    const soft = (v) => Math.max(-1, Math.min(1, Math.sign(v) * Math.max(Math.abs(v) - 3, 0) / 32));
+    if (tx) tx.value = soft(x);
+    if (ty) ty.value = soft(held - y);
+  };
+  const onShake = (e) => {
+    const g = e.acceleration && e.acceleration.x != null ? e.acceleration : null;
+    if (!g) return;
+    const m = Math.hypot(g.x || 0, g.y || 0, g.z || 0);
+    const now = performance.now();
+    if (m < 13 || now - last < 400) return;
+    last = now;
+    const sh = prop("shake");
+    if (sh) sh.value = Math.min((m - 13) / 22 + 0.25, 1);
+  };
+  // Ask at once: most phones say yes without a tap. iPhones refuse until
+  // there has been one, so then it asks again on the first touch.
+  const listen = () => {
+    if (motionOn) return;
+    motionOn = true;
+    window.addEventListener("deviceorientation", onTilt);
+    window.addEventListener("devicemotion", onShake);
+  };
+  const ask = async (tapped) => {
+    if (motionOn) return;
+    const asks = [];
+    if (window.DeviceOrientationEvent && DeviceOrientationEvent.requestPermission) asks.push(DeviceOrientationEvent.requestPermission());
+    if (window.DeviceMotionEvent && DeviceMotionEvent.requestPermission) asks.push(DeviceMotionEvent.requestPermission());
+    try {
+      // both asked at once, while a tap still counts
+      if ((await Promise.all(asks)).every((r) => r === "granted")) return listen();
+    } catch (err) {}
+    if (tapped) return console.warn("Squidge was not allowed to feel the phone move");
+    const onTap = () => { window.removeEventListener("touchend", onTap); window.removeEventListener("click", onTap); ask(true); };
+    window.addEventListener("touchend", onTap);
+    window.addEventListener("click", onTap);
+  };
+  if (phone) ask(false);
+
+  // The worldwide tally. The toy counts this visit (mySqueaks, myRelief);
+  // every 12 seconds the page sends what is new to the counter, and every 20
+  // it fetches everyone's totals. The toy shows those totals plus whatever of
+  // this visit has not been counted yet, so your own squeaks show at once.
+  // If the counter cannot be reached the toy just leaves the totals hidden.
+  const COUNTER = new URLSearchParams(location.search).get("counter") || "https://squidge-counter.squidge-counter.workers.dev";
+  let server = null;               // everyone's totals, as last heard
+  let counted = { s: 0, r: 0 };    // how much of this visit those include
+  let sending = false;
+  const mine = () => ({ s: (prop("mySqueaks") || { value: 0 }).value, r: (prop("myRelief") || { value: 0 }).value });
+  const show = () => {
+    if (!server) return;
+    const m = mine();
+    const ws = prop("worldSqueaks"), wr = prop("worldRelief"), on = prop("worldOn");
+    if (ws) ws.value = server.squeaks + Math.max(m.s - counted.s, 0);
+    if (wr) wr.value = server.relief + Math.max(m.r - counted.r, 0);
+    if (on) on.value = 1;
+  };
+  const heard = (t) => {
+    if (t && Number.isFinite(t.squeaks) && Number.isFinite(t.relief)) server = { squeaks: t.squeaks, relief: t.relief };
+  };
+  const fetchTotals = async () => {
+    if (document.hidden) return;
+    try { heard(await (await fetch(COUNTER + "/totals", { cache: "no-store" })).json()); } catch {}
+  };
+  const send = async (leaving) => {
+    const m = mine();
+    const ds = Math.min(m.s - counted.s, 150), dr = Math.min(m.r - counted.r, 800);
+    if (sending || (ds < 1 && dr < 1)) return;
+    const body = JSON.stringify({ squeaks: Math.floor(ds), relief: Math.round(dr * 10) / 10 });
+    const sent = { s: Math.floor(ds), r: Math.round(dr * 10) / 10 };
+    if (leaving) {
+      // no answer to wait for on the way out
+      try { fetch(COUNTER + "/add", { method: "POST", body, keepalive: true, headers: { "Content-Type": "text/plain" } }); } catch {}
+      counted = { s: counted.s + sent.s, r: counted.r + sent.r };
+      return;
+    }
+    sending = true;
+    try {
+      const t = await (await fetch(COUNTER + "/add", { method: "POST", body, headers: { "Content-Type": "text/plain" } })).json();
+      if (t.taken) { counted = { s: counted.s + sent.s, r: counted.r + sent.r }; heard(t); }
+    } catch {}
+    sending = false;
+  };
+  fetchTotals();
+  setInterval(fetchTotals, 20000);
+  setInterval(() => send(false), 12000);
+  setInterval(show, 250);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) send(true); else fetchTotals(); });
+  window.addEventListener("pagehide", () => send(true));
+})();
+</script>
+</body>
+</html>
